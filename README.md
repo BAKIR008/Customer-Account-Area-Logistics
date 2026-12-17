@@ -170,3 +170,8 @@ Before using real customer data, add a backend that authenticates users, checks 
 ## License
 
 No license is currently specified. Add a `LICENSE` file before redistributing this project if a particular open-source license is intended.
+
+## Local API implementation
+
+This application includes a local Node.js API in server/index.js. Start the API and Vite frontend together with 
+pm run dev:full; the portal is at http://127.0.0.1:3000 and API health is available at http://127.0.0.1:4000/api/health. The Vite server proxies /api requests to the API. GET /api/portal loads profile, shipment, invoice, and support-ticket data; POST /api/tickets validates and stores a new support request; GET /api/tickets reads saved requests. server/data/store.json is initialized with illustrative sample data and ignored by Git so local support requests persist without committing account records. This JSON file is for a single local demo only, not concurrent production use. The app has no real sign-in or account-level authorization, and sample shipments/invoices and text downloads are not operational logistics or billing records. Do not expose the local API publicly or use real customer data without a reviewed authentication, authorization, database, and integrations design.
