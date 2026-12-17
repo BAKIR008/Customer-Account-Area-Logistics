@@ -1,28 +1,32 @@
-# Logs
-logs
+# Dependencies
+node_modules/
+
+# Environment variables (never commit secrets)
+.env
+.env.local
+.env.*.local
+
+# SQLite database files (keep schema.sql, ignore runtime db)
+backend/database/*.db
+backend/database/*.db-*
+backend/database/*.tmp
+
+# Build & logs
+dist/
+dist-ssr/
+logs/
 *.log
 npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pnpm-debug.log*
-lerna-debug.log*
 
-node_modules
-dist
-dist-ssr
-*.local
-server/data/store.json
+# Playwright outputs
 test-results/
 playwright-report/
-CAA-Logistics-Portal.zip
+e2e/playwright-report/
+e2e/test-results/
 
-# Editor directories and files
+# OS & editor files
+.DS_Store
 .vscode/*
 !.vscode/extensions.json
 .idea
-.DS_Store
-*.suo
-*.ntvs*
-*.njsproj
-*.sln
 *.sw?
