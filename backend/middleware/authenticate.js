@@ -2,7 +2,7 @@ const { verifyToken } = require('../utils/jwt');
 const UserModel = require('../models/User.model');
 const AppError = require('../utils/AppError');
 
-function authenticate(req, res, next) {
+async function authenticate(req, res, next) {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     return next(new AppError('Authentication required. Please sign in.', 401, 'UNAUTHORIZED'));
@@ -20,7 +20,7 @@ function authenticate(req, res, next) {
     return next(new AppError('Your session has expired. Please sign in again.', 401, 'INVALID_TOKEN'));
   }
 
-  const user = UserModel.findById(decoded.sub);
+  const user = await UserModel.findById(decoded.sub);
   if (!user) {
     return next(new AppError('User account not found.', 401, 'UNAUTHORIZED'));
   }

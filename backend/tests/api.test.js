@@ -1,30 +1,37 @@
-const { describe, it, before } = require('node:test');
+const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const request = require('supertest');
 
 process.env.NODE_ENV = 'test';
 process.env.DB_PATH = ':memory:';
+process.env.TURSO_DATABASE_URL = '';
+process.env.TURSO_AUTH_TOKEN = '';
 process.env.JWT_SECRET = 'test-secret-key-for-caa-logistics-tests-2026';
 
 const { resetDbConnection } = require('../config/database');
 const { ensureSeeded, DEMO_EMAIL, DEMO_PASSWORD } = require('../config/seed');
-const { createApp } = require('../server');
+const { createApp, resetReadyState } = require('../server');
 
-describe('CAA Logistics Backend API & SQLite Integration', () => {
+describe('CAA Logistics Backend API & libSQL Integration', () => {
   let app;
   let demoToken;
 
-  before(() => {
-    resetDbConnection(':memory:');
-    ensureSeeded();
+  before(async () => {
+    resetReadyState();
+    await resetDbConnection(':memory:');
+    await ensureSeeded();
     app = createApp();
   });
 
-  it('GET /api/health returns healthy SQLite status', async () => {
+  after(async () => {
+    await resetDbConnection();
+  });
+
+  it('GET /api/health returns healthy database status', async () => {
     const res = await request(app).get('/api/health');
     assert.equal(res.status, 200);
     assert.equal(res.body.data.status, 'ok');
-    assert.equal(res.body.data.database, 'sqlite');
+    assert.equal(res.body.data.database, 'sqlite-memory');
   });
 
   it('blocks protected routes without JWT', async () => {

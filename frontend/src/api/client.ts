@@ -1,6 +1,13 @@
 import { ApiError } from '@/lib/errors';
 
 const TOKEN_KEY = 'caa_portal_token';
+const RAW_API_URL = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '');
+
+export const API_BASE_URL = RAW_API_URL
+  ? RAW_API_URL.endsWith('/api')
+    ? RAW_API_URL
+    : `${RAW_API_URL}/api`
+  : '/api';
 
 export function getAuthToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
@@ -32,7 +39,7 @@ export async function apiRequest<T>(path: string, options: RequestInit = {}): Pr
     ...((options.headers as Record<string, string>) || {}),
   };
 
-  const response = await fetch(`/api${path}`, {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
     ...options,
     headers,
   });
@@ -52,7 +59,7 @@ export async function apiRequest<T>(path: string, options: RequestInit = {}): Pr
 
 export async function downloadInvoiceReceipt(invoiceId: string, filename: string): Promise<void> {
   const token = getAuthToken();
-  const response = await fetch(`/api/invoices/${invoiceId}/download`, {
+  const response = await fetch(`${API_BASE_URL}/invoices/${invoiceId}/download`, {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   });
 

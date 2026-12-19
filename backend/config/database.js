@@ -1,70 +1,147 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const { DatabaseSync } = require('node:sqlite');
+const { fileURLToPath } = require('node:url');
+const { createClient } = require('@libsql/client');
 const env = require('./env');
 
 const SCHEMA_PATH = path.resolve(__dirname, '../database/schema.sql');
 
-let dbInstance = null;
+let clientInstance = null;
+let schemaReadyPromise = null;
 
-function openDatabase(dbPath = env.RESOLVED_DB_PATH) {
-  if (dbPath !== ':memory:') {
-    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+function createDbClient(customUrl) {
+  const url = env.resolveLibsqlUrl(customUrl);
+  const isRemote =
+    url.startsWith('libsql://') || url.startsWith('https://') || url.startsWith('http://');
+
+  if (!isRemote && url !== ':memory:' && url.startsWith('file:') && url !== 'file::memory:') {
+    const filePath = fileURLToPath(url);
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
   }
-  const db = new DatabaseSync(dbPath);
-  const schemaSql = fs.readFileSync(SCHEMA_PATH, 'utf8');
-  db.exec(schemaSql);
-  return db;
+
+  if (isRemote && !env.TURSO_AUTH_TOKEN) {
+    throw new Error('TURSO_AUTH_TOKEN is required when connecting to a remote Turso database.');
+  }
+
+  return createClient({
+    url,
+    ...(isRemote ? { authToken: env.TURSO_AUTH_TOKEN } : {}),
+  });
 }
 
-function getDb() {
-  if (!dbInstance) {
-    dbInstance = openDatabase();
+function getClient() {
+  if (!clientInstance) {
+    clientInstance = createDbClient();
   }
-  return dbInstance;
+  return clientInstance;
 }
 
-function resetDbConnection(customPath) {
-  if (dbInstance) {
+async function ensureSchema() {
+  if (!schemaReadyPromise) {
+    schemaReadyPromise = (async () => {
+      const client = getClient();
+      const schemaSql = fs.readFileSync(SCHEMA_PATH, 'utf8');
+      await client.executeMultiple(schemaSql);
+    })().catch((err) => {
+      schemaReadyPromise = null;
+      throw err;
+    });
+  }
+  return schemaReadyPromise;
+}
+
+async function resetDbConnection(customPathOrUrl) {
+  if (clientInstance) {
     try {
-      dbInstance.close();
+      clientInstance.close();
     } catch {
-      // ignore if already closed
+      // ignore close errors
     }
-    dbInstance = null;
+    clientInstance = null;
   }
-  if (customPath) {
-    dbInstance = openDatabase(customPath);
+  schemaReadyPromise = null;
+  if (customPathOrUrl) {
+    clientInstance = createDbClient(customPathOrUrl);
+    await ensureSchema();
   }
-  return getDb();
+  return clientInstance;
 }
 
-function withTransaction(fn) {
-  const db = getDb();
-  db.exec('BEGIN');
+function wrapExecutor(executor) {
+  return {
+    async queryOne(sql, args = []) {
+      const res = await executor.execute({ sql, args });
+      return res.rows[0] || null;
+    },
+    async queryAll(sql, args = []) {
+      const res = await executor.execute({ sql, args });
+      return res.rows;
+    },
+    async execute(sql, args = []) {
+      return executor.execute({ sql, args });
+    },
+  };
+}
+
+async function queryOne(sql, args = []) {
+  return wrapExecutor(getClient()).queryOne(sql, args);
+}
+
+async function queryAll(sql, args = []) {
+  return wrapExecutor(getClient()).queryAll(sql, args);
+}
+
+async function execute(sql, args = []) {
+  return wrapExecutor(getClient()).execute(sql, args);
+}
+
+async function withTransaction(fn) {
+  const client = getClient();
+  const tx = await client.transaction('write');
   try {
-    const result = fn(db);
-    db.exec('COMMIT');
+    const result = await fn(wrapExecutor(tx));
+    await tx.commit();
     return result;
   } catch (err) {
     try {
-      db.exec('ROLLBACK');
+      await tx.rollback();
     } catch {
-      // ignore rollback error
+      // ignore rollback errors
     }
     throw err;
+  } finally {
+    try {
+      tx.close();
+    } catch {
+      // ignore close errors
+    }
   }
 }
 
-function checkDatabaseHealth() {
-  const row = getDb().prepare('SELECT 1 AS ok').get();
-  return row?.ok === 1;
+async function checkDatabaseHealth() {
+  const row = await queryOne('SELECT 1 AS ok');
+  return Number(row?.ok) === 1;
+}
+
+function getDatabaseMode() {
+  const url = env.resolveLibsqlUrl();
+  if (url.startsWith('libsql://') || url.startsWith('https://')) {
+    return 'turso';
+  }
+  if (url === ':memory:') {
+    return 'sqlite-memory';
+  }
+  return 'sqlite-local';
 }
 
 module.exports = {
-  getDb,
-  openDatabase,
+  getClient,
+  ensureSchema,
   resetDbConnection,
+  queryOne,
+  queryAll,
+  execute,
   withTransaction,
   checkDatabaseHealth,
+  getDatabaseMode,
 };

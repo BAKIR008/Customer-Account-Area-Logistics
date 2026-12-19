@@ -1,5 +1,5 @@
 const { randomUUID } = require('node:crypto');
-const { getDb, withTransaction } = require('../config/database');
+const { queryAll, queryOne, withTransaction } = require('../config/database');
 
 function formatInvoiceRow(row) {
   if (!row) return null;
@@ -18,27 +18,26 @@ function formatInvoiceRow(row) {
   };
 }
 
-function findAllByUser(userId, { status = '' } = {}) {
-  const rows = getDb()
-    .prepare('SELECT * FROM invoices WHERE user_id = ? ORDER BY created_at DESC')
-    .all(userId);
+async function findAllByUser(userId, { status = '' } = {}) {
+  const rows = await queryAll('SELECT * FROM invoices WHERE user_id = ? ORDER BY created_at DESC', [
+    userId,
+  ]);
 
   return rows
     .filter((row) => !status || status === 'All' || row.status === status)
     .map(formatInvoiceRow);
 }
 
-function findByIdAndUser(id, userId) {
-  const row = getDb()
-    .prepare('SELECT * FROM invoices WHERE id = ? AND user_id = ?')
-    .get(id, userId);
+async function findByIdAndUser(id, userId) {
+  const row = await queryOne('SELECT * FROM invoices WHERE id = ? AND user_id = ?', [id, userId]);
   return formatInvoiceRow(row);
 }
 
-function payInvoice(id, userId, paymentMethod = 'Corporate Card •••• 4242') {
-  const existing = getDb()
-    .prepare('SELECT * FROM invoices WHERE id = ? AND user_id = ?')
-    .get(id, userId);
+async function payInvoice(id, userId, paymentMethod = 'Corporate Card •••• 4242') {
+  const existing = await queryOne('SELECT * FROM invoices WHERE id = ? AND user_id = ?', [
+    id,
+    userId,
+  ]);
   if (!existing) return { error: 'NOT_FOUND' };
   if (existing.status === 'Paid') return { error: 'ALREADY_PAID' };
 
@@ -49,23 +48,26 @@ function payInvoice(id, userId, paymentMethod = 'Corporate Card •••• 424
     year: 'numeric',
   });
 
-  const updated = withTransaction((tx) => {
-    tx.prepare(
-      `UPDATE invoices SET status = 'Paid', paid_at = ?, payment_method = ? WHERE id = ?`
-    ).run(paidDate, paymentMethod.trim(), id);
-
-    tx.prepare(
-      `INSERT INTO notifications (id, user_id, title, message, type, is_read, created_at)
-       VALUES (?, ?, ?, ?, 'invoice', 0, ?)`
-    ).run(
-      randomUUID(),
-      userId,
-      `Payment Received for ${existing.number}`,
-      `Payment of $${Number(existing.amount).toFixed(2)} via ${paymentMethod.trim()} succeeded.`,
-      now.toISOString()
+  const updated = await withTransaction(async (tx) => {
+    await tx.execute(
+      `UPDATE invoices SET status = 'Paid', paid_at = ?, payment_method = ? WHERE id = ?`,
+      [paidDate, paymentMethod.trim(), id]
     );
 
-    return formatInvoiceRow(tx.prepare('SELECT * FROM invoices WHERE id = ?').get(id));
+    await tx.execute(
+      `INSERT INTO notifications (id, user_id, title, message, type, is_read, created_at)
+       VALUES (?, ?, ?, ?, 'invoice', 0, ?)`,
+      [
+        randomUUID(),
+        userId,
+        `Payment Received for ${existing.number}`,
+        `Payment of $${Number(existing.amount).toFixed(2)} via ${paymentMethod.trim()} succeeded.`,
+        now.toISOString(),
+      ]
+    );
+
+    const row = await tx.queryOne('SELECT * FROM invoices WHERE id = ?', [id]);
+    return formatInvoiceRow(row);
   });
 
   return { invoice: updated };

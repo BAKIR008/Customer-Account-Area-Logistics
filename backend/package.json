@@ -9,9 +9,11 @@
     "dev": "nodemon server.js",
     "start": "node server.js",
     "seed": "node config/seed.js",
+    "migrate:turso": "node scripts/migrate-to-turso.js",
     "test": "node --test tests/api.test.js"
   },
   "dependencies": {
+    "@libsql/client": "^0.18.0",
     "bcryptjs": "^3.0.2",
     "cors": "^2.8.5",
     "dotenv": "^16.5.0",

@@ -1,5 +1,5 @@
 const { randomUUID } = require('node:crypto');
-const { getDb, withTransaction } = require('./database');
+const { ensureSchema, queryOne, withTransaction } = require('./database');
 const { hashPasswordSync } = require('../utils/password');
 
 const DEMO_USER_ID = 'usr_1048';
@@ -11,9 +11,10 @@ const DEMO_PASSWORD = process.env.DEMO_USER_PASSWORD || 'Demo@12345';
  * complete with all 6 shipments + timeline events, all 5 invoices,
  * 3 support tickets + thread messages, and live notifications.
  */
-function ensureSeeded() {
-  const db = getDb();
-  const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(DEMO_EMAIL);
+async function ensureSeeded() {
+  await ensureSchema();
+
+  const existing = await queryOne('SELECT id FROM users WHERE email = ?', [DEMO_EMAIL]);
   if (existing) {
     return existing.id;
   }
@@ -21,27 +22,28 @@ function ensureSeeded() {
   const now = new Date().toISOString();
   const passwordHash = hashPasswordSync(DEMO_PASSWORD);
 
-  withTransaction((tx) => {
-    tx.prepare(
+  await withTransaction(async (tx) => {
+    await tx.execute(
       `INSERT INTO users (
         id, name, email, password_hash, phone, company, role, address, initials,
         notify_delivery_updates, notify_invoice_alerts, notify_service_news, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      DEMO_USER_ID,
-      'Olivia Martin',
-      DEMO_EMAIL,
-      passwordHash,
-      '+1 (512) 555-0148',
-      'Atlas & Co.',
-      'Operations Manager',
-      '600 Congress Ave, Austin, TX 78701',
-      'OM',
-      1,
-      1,
-      0,
-      now,
-      now
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        DEMO_USER_ID,
+        'Olivia Martin',
+        DEMO_EMAIL,
+        passwordHash,
+        '+1 (512) 555-0148',
+        'Atlas & Co.',
+        'Operations Manager',
+        '600 Congress Ave, Austin, TX 78701',
+        'OM',
+        1,
+        1,
+        0,
+        now,
+        now,
+      ]
     );
 
     const seedShipments = [
@@ -189,56 +191,47 @@ function ensureSeeded() {
       },
     ];
 
-    const insertShipment = tx.prepare(
-      `INSERT INTO shipments (
-        id, user_id, reference, recipient, recipient_email, address, city, status, service,
-        date, eta, progress, packages, weight, price, driver, notes, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    );
-
-    const insertTimeline = tx.prepare(
-      `INSERT INTO shipment_timeline_events (
-        id, shipment_id, label, location, time, complete, current, sort_order
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    );
-
-    seedShipments.forEach((s, idx) => {
+    for (let idx = 0; idx < seedShipments.length; idx += 1) {
+      const s = seedShipments[idx];
       const ts = new Date(Date.now() - (seedShipments.length - idx) * 3600000).toISOString();
-      insertShipment.run(
-        s.id,
-        DEMO_USER_ID,
-        s.reference,
-        s.recipient,
-        s.recipientEmail,
-        s.address,
-        s.city,
-        s.status,
-        s.service,
-        s.date,
-        s.eta,
-        s.progress,
-        s.packages,
-        s.weight,
-        s.price,
-        s.driver,
-        s.notes,
-        ts,
-        ts
+      await tx.execute(
+        `INSERT INTO shipments (
+          id, user_id, reference, recipient, recipient_email, address, city, status, service,
+          date, eta, progress, packages, weight, price, driver, notes, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          s.id,
+          DEMO_USER_ID,
+          s.reference,
+          s.recipient,
+          s.recipientEmail,
+          s.address,
+          s.city,
+          s.status,
+          s.service,
+          s.date,
+          s.eta,
+          s.progress,
+          s.packages,
+          s.weight,
+          s.price,
+          s.driver,
+          s.notes,
+          ts,
+          ts,
+        ]
       );
 
-      s.timeline.forEach((ev, tIdx) => {
-        insertTimeline.run(
-          randomUUID(),
-          s.id,
-          ev.label,
-          ev.location,
-          ev.time,
-          ev.complete,
-          ev.current,
-          tIdx
+      for (let tIdx = 0; tIdx < s.timeline.length; tIdx += 1) {
+        const ev = s.timeline[tIdx];
+        await tx.execute(
+          `INSERT INTO shipment_timeline_events (
+            id, shipment_id, label, location, time, complete, current, sort_order
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [randomUUID(), s.id, ev.label, ev.location, ev.time, ev.complete, ev.current, tIdx]
         );
-      });
-    });
+      }
+    }
 
     const seedInvoices = [
       { id: 'inv_1094', number: 'INV-2026-1094', issueDate: 'Dec 13, 2026', dueDate: 'Dec 27, 2026', amount: 748.5, status: 'Due', orderReference: 'CAA-8196', paidAt: null, method: null },
@@ -248,27 +241,27 @@ function ensureSeeded() {
       { id: 'inv_1041', number: 'INV-2026-1041', issueDate: 'Nov 2, 2026', dueDate: 'Nov 16, 2026', amount: 1102.75, status: 'Paid', orderReference: 'CAA-7921', paidAt: 'Nov 14, 2026', method: 'Visa •••• 4242' },
     ];
 
-    const insertInvoice = tx.prepare(
-      `INSERT INTO invoices (
-        id, user_id, number, issue_date, due_date, amount, status, order_reference, paid_at, payment_method, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    );
-
-    seedInvoices.forEach((inv, idx) => {
-      insertInvoice.run(
-        inv.id,
-        DEMO_USER_ID,
-        inv.number,
-        inv.issueDate,
-        inv.dueDate,
-        inv.amount,
-        inv.status,
-        inv.orderReference,
-        inv.paidAt,
-        inv.method,
-        new Date(Date.now() - (seedInvoices.length - idx) * 7200000).toISOString()
+    for (let idx = 0; idx < seedInvoices.length; idx += 1) {
+      const inv = seedInvoices[idx];
+      await tx.execute(
+        `INSERT INTO invoices (
+          id, user_id, number, issue_date, due_date, amount, status, order_reference, paid_at, payment_method, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          inv.id,
+          DEMO_USER_ID,
+          inv.number,
+          inv.issueDate,
+          inv.dueDate,
+          inv.amount,
+          inv.status,
+          inv.orderReference,
+          inv.paidAt,
+          inv.method,
+          new Date(Date.now() - (seedInvoices.length - idx) * 7200000).toISOString(),
+        ]
       );
-    });
+    }
 
     const seedTickets = [
       {
@@ -318,44 +311,45 @@ function ensureSeeded() {
       },
     ];
 
-    const insertTicket = tx.prepare(
-      `INSERT INTO support_tickets (
-        id, user_id, reference, subject, category, status, updated_at, order_reference, priority, description, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    );
-
-    const insertTicketMsg = tx.prepare(
-      `INSERT INTO ticket_messages (
-        id, ticket_id, sender_name, sender_type, message, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?)`
-    );
-
-    seedTickets.forEach((t, idx) => {
+    for (let idx = 0; idx < seedTickets.length; idx += 1) {
+      const t = seedTickets[idx];
       const ts = new Date(Date.now() - (seedTickets.length - idx) * 5400000).toISOString();
-      insertTicket.run(
-        t.id,
-        DEMO_USER_ID,
-        t.reference,
-        t.subject,
-        t.category,
-        t.status,
-        t.updatedAt,
-        t.orderReference,
-        t.priority,
-        t.description,
-        ts
-      );
-      t.messages.forEach((m, mIdx) => {
-        insertTicketMsg.run(
-          randomUUID(),
+      await tx.execute(
+        `INSERT INTO support_tickets (
+          id, user_id, reference, subject, category, status, updated_at, order_reference, priority, description, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
           t.id,
-          m.sender,
-          m.type,
-          m.text,
-          new Date(Date.now() - (seedTickets.length - idx) * 5400000 + mIdx * 600000).toISOString()
+          DEMO_USER_ID,
+          t.reference,
+          t.subject,
+          t.category,
+          t.status,
+          t.updatedAt,
+          t.orderReference,
+          t.priority,
+          t.description,
+          ts,
+        ]
+      );
+
+      for (let mIdx = 0; mIdx < t.messages.length; mIdx += 1) {
+        const m = t.messages[mIdx];
+        await tx.execute(
+          `INSERT INTO ticket_messages (
+            id, ticket_id, sender_name, sender_type, message, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?)`,
+          [
+            randomUUID(),
+            t.id,
+            m.sender,
+            m.type,
+            m.text,
+            new Date(Date.now() - (seedTickets.length - idx) * 5400000 + mIdx * 600000).toISOString(),
+          ]
         );
-      });
-    });
+      }
+    }
 
     const seedNotifications = [
       {
@@ -378,29 +372,37 @@ function ensureSeeded() {
       },
     ];
 
-    const insertNotification = tx.prepare(
-      `INSERT INTO notifications (id, user_id, title, message, type, is_read, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`
-    );
-
-    seedNotifications.forEach((n, idx) => {
-      insertNotification.run(
-        randomUUID(),
-        DEMO_USER_ID,
-        n.title,
-        n.message,
-        n.type,
-        n.isRead,
-        new Date(Date.now() - idx * 1800000).toISOString()
+    for (let idx = 0; idx < seedNotifications.length; idx += 1) {
+      const n = seedNotifications[idx];
+      await tx.execute(
+        `INSERT INTO notifications (id, user_id, title, message, type, is_read, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [
+          randomUUID(),
+          DEMO_USER_ID,
+          n.title,
+          n.message,
+          n.type,
+          n.isRead,
+          new Date(Date.now() - idx * 1800000).toISOString(),
+        ]
       );
-    });
+    }
   });
 
   return DEMO_USER_ID;
 }
 
 if (require.main === module) {
-  const userId = ensureSeeded();
-  console.log(`CAA Logistics database seeded cleanly (demo user id: ${userId}).`);
+  ensureSeeded()
+    .then((userId) => {
+      console.log(`CAA Logistics database seeded cleanly (demo user id: ${userId}).`);
+      process.exit(0);
+    })
+    .catch((err) => {
+      console.error('Seed failed:', err);
+      process.exit(1);
+    });
 }
 
 module.exports = {

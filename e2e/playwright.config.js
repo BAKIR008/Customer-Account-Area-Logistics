@@ -25,6 +25,8 @@ module.exports = defineConfig({
         NODE_ENV: 'test',
         PORT: '4001',
         DB_PATH: path.join(rootDir, 'backend/database/caa_e2e_test.db'),
+        TURSO_DATABASE_URL: '',
+        TURSO_AUTH_TOKEN: '',
         JWT_SECRET: 'caa-e2e-test-secret-key-2026',
       },
     },

@@ -1,0 +1,10 @@
+# Never upload local secrets, runtime SQLite files, backups, or dev artifacts to Vercel
+.env
+.env.*
+node_modules
+database/*.db
+database/*.db-*
+database/*.tmp
+database/backups
+tests
+scripts

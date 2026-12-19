@@ -3,7 +3,7 @@ const { sendSuccess } = require('../utils/apiResponse');
 const AppError = require('../utils/AppError');
 
 async function list(req, res) {
-  const notifications = NotificationModel.findAllByUser(req.user.id);
+  const notifications = await NotificationModel.findAllByUser(req.user.id);
   return sendSuccess(res, {
     message: 'Notifications fetched',
     data: { notifications },
@@ -11,7 +11,7 @@ async function list(req, res) {
 }
 
 async function markRead(req, res) {
-  const notification = NotificationModel.markAsRead(req.params.id, req.user.id);
+  const notification = await NotificationModel.markAsRead(req.params.id, req.user.id);
   if (!notification) {
     throw new AppError('Notification not found', 404, 'NOTIFICATION_NOT_FOUND');
   }
@@ -22,7 +22,7 @@ async function markRead(req, res) {
 }
 
 async function markAllRead(req, res) {
-  const notifications = NotificationModel.markAllAsRead(req.user.id);
+  const notifications = await NotificationModel.markAllAsRead(req.user.id);
   return sendSuccess(res, {
     message: 'All notifications marked as read',
     data: { notifications },

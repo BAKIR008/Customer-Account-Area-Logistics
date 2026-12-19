@@ -3,7 +3,7 @@ const { sendSuccess } = require('../utils/apiResponse');
 const AppError = require('../utils/AppError');
 
 async function list(req, res) {
-  const invoices = InvoiceModel.findAllByUser(req.user.id, {
+  const invoices = await InvoiceModel.findAllByUser(req.user.id, {
     status: req.query.status || '',
   });
   return sendSuccess(res, {
@@ -13,7 +13,7 @@ async function list(req, res) {
 }
 
 async function pay(req, res) {
-  const result = InvoiceModel.payInvoice(req.params.id, req.user.id, req.body.paymentMethod);
+  const result = await InvoiceModel.payInvoice(req.params.id, req.user.id, req.body.paymentMethod);
   if (result.error === 'NOT_FOUND') {
     throw new AppError('Invoice not found', 404, 'INVOICE_NOT_FOUND');
   }
@@ -28,7 +28,7 @@ async function pay(req, res) {
 }
 
 async function download(req, res) {
-  const invoice = InvoiceModel.findByIdAndUser(req.params.id, req.user.id);
+  const invoice = await InvoiceModel.findByIdAndUser(req.params.id, req.user.id);
   if (!invoice) {
     throw new AppError('Invoice not found', 404, 'INVOICE_NOT_FOUND');
   }

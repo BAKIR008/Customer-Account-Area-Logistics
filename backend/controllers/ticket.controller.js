@@ -3,7 +3,7 @@ const { sendSuccess } = require('../utils/apiResponse');
 const AppError = require('../utils/AppError');
 
 async function list(req, res) {
-  const tickets = TicketModel.findAllByUser(req.user.id, {
+  const tickets = await TicketModel.findAllByUser(req.user.id, {
     status: req.query.status || '',
   });
   return sendSuccess(res, {
@@ -13,7 +13,7 @@ async function list(req, res) {
 }
 
 async function getById(req, res) {
-  const ticket = TicketModel.findByIdAndUser(req.params.id, req.user.id);
+  const ticket = await TicketModel.findByIdAndUser(req.params.id, req.user.id);
   if (!ticket) {
     throw new AppError('Support ticket not found', 404, 'TICKET_NOT_FOUND');
   }
@@ -24,7 +24,7 @@ async function getById(req, res) {
 }
 
 async function create(req, res) {
-  const ticket = TicketModel.createTicket(req.user, req.body);
+  const ticket = await TicketModel.createTicket(req.user, req.body);
   return sendSuccess(res, {
     statusCode: 201,
     message: `Support request ${ticket.reference} submitted successfully`,
@@ -33,7 +33,7 @@ async function create(req, res) {
 }
 
 async function reply(req, res) {
-  const ticket = TicketModel.addReply(req.params.id, req.user, req.body.message);
+  const ticket = await TicketModel.addReply(req.params.id, req.user, req.body.message);
   if (!ticket) {
     throw new AppError('Support ticket not found', 404, 'TICKET_NOT_FOUND');
   }
@@ -45,7 +45,7 @@ async function reply(req, res) {
 }
 
 async function updateStatus(req, res) {
-  const ticket = TicketModel.updateStatus(req.params.id, req.user.id, req.body.status);
+  const ticket = await TicketModel.updateStatus(req.params.id, req.user.id, req.body.status);
   if (!ticket) {
     throw new AppError('Support ticket not found', 404, 'TICKET_NOT_FOUND');
   }

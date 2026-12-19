@@ -7,13 +7,13 @@ const AppError = require('../utils/AppError');
 
 async function register(req, res) {
   const normalizedEmail = req.body.email.trim().toLowerCase();
-  const existing = UserModel.findAuthRecordByEmail(normalizedEmail);
+  const existing = await UserModel.findAuthRecordByEmail(normalizedEmail);
   if (existing) {
     throw new AppError('An account with this email already exists', 409, 'EMAIL_EXISTS');
   }
 
   const passwordHash = await hashPassword(req.body.password);
-  const user = UserModel.create({
+  const user = await UserModel.create({
     ...req.body,
     email: normalizedEmail,
     passwordHash,
@@ -28,7 +28,7 @@ async function register(req, res) {
 }
 
 async function login(req, res) {
-  const authRecord = UserModel.findAuthRecordByEmail(req.body.email);
+  const authRecord = await UserModel.findAuthRecordByEmail(req.body.email);
   if (!authRecord) {
     throw new AppError('Invalid email or password', 401, 'INVALID_CREDENTIALS');
   }
@@ -47,7 +47,7 @@ async function login(req, res) {
 }
 
 async function demoLogin(req, res) {
-  const authRecord = UserModel.findAuthRecordByEmail(DEMO_EMAIL);
+  const authRecord = await UserModel.findAuthRecordByEmail(DEMO_EMAIL);
   if (!authRecord) {
     throw new AppError('Demo account is unavailable', 404, 'DEMO_UNAVAILABLE');
   }
@@ -67,7 +67,7 @@ async function me(req, res) {
 }
 
 async function updateProfile(req, res) {
-  const updated = UserModel.updateProfile(req.user.id, req.body);
+  const updated = await UserModel.updateProfile(req.user.id, req.body);
   if (!updated) {
     throw new AppError('User account not found', 404, 'USER_NOT_FOUND');
   }
@@ -78,7 +78,7 @@ async function updateProfile(req, res) {
 }
 
 async function changePassword(req, res) {
-  const authRecord = UserModel.findAuthRecordById(req.user.id);
+  const authRecord = await UserModel.findAuthRecordById(req.user.id);
   if (!authRecord) {
     throw new AppError('User account not found', 404, 'USER_NOT_FOUND');
   }
@@ -89,7 +89,7 @@ async function changePassword(req, res) {
   }
 
   const newHash = await hashPassword(req.body.newPassword);
-  UserModel.updatePassword(req.user.id, newHash);
+  await UserModel.updatePassword(req.user.id, newHash);
 
   return sendSuccess(res, {
     message: 'Password updated successfully',

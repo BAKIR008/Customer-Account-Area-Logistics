@@ -41,7 +41,11 @@ function errorHandler(err, req, res, next) {
     });
   }
 
-  if (err?.code === 'ERR_SQLITE_ERROR' || String(err?.message || '').includes('UNIQUE constraint failed')) {
+  if (
+    err?.code === 'ERR_SQLITE_ERROR' ||
+    String(err?.code || '').startsWith('SQLITE_CONSTRAINT') ||
+    String(err?.message || '').includes('UNIQUE constraint failed')
+  ) {
     return res.status(409).json({
       success: false,
       message: 'A record with this unique value already exists',

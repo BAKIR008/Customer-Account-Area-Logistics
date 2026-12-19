@@ -6,10 +6,12 @@ node_modules/
 .env.local
 .env.*.local
 
-# SQLite database files (keep schema.sql, ignore runtime db)
+# SQLite database files & local backups (keep schema.sql, ignore runtime db)
 backend/database/*.db
 backend/database/*.db-*
 backend/database/*.tmp
+backend/database/backups/
+.vercel/
 
 # Build & logs
 dist/
@@ -30,3 +32,6 @@ e2e/test-results/
 !.vscode/extensions.json
 .idea
 *.sw?
+
+.vercel
+.env*

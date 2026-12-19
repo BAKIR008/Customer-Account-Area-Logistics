@@ -1,5 +1,5 @@
 const { randomUUID } = require('node:crypto');
-const { getDb, withTransaction } = require('../config/database');
+const { queryAll, queryOne, withTransaction } = require('../config/database');
 
 const SERVICE_PRICING = {
   'Same day': { base: 28.0, perPackage: 6.5, eta: 'Today, 4:00–6:00 PM' },
@@ -8,26 +8,28 @@ const SERVICE_PRICING = {
   Standard: { base: 14.0, perPackage: 3.25, eta: 'In 3 business days' },
 };
 
-function getTimelineForShipment(shipmentId) {
-  return getDb()
-    .prepare(
-      `SELECT label, location, time, complete, current
-       FROM shipment_timeline_events
-       WHERE shipment_id = ?
-       ORDER BY sort_order ASC`
-    )
-    .all(shipmentId)
-    .map((ev) => ({
-      label: ev.label,
-      location: ev.location,
-      time: ev.time,
-      complete: Boolean(ev.complete),
-      ...(ev.current ? { current: true } : {}),
-    }));
+function mapTimelineRows(rows) {
+  return rows.map((ev) => ({
+    label: ev.label,
+    location: ev.location,
+    time: ev.time,
+    complete: Boolean(ev.complete),
+    ...(ev.current ? { current: true } : {}),
+  }));
 }
 
-function formatShipmentRow(row) {
+async function getTimelineForShipment(shipmentId, executor = null) {
+  const sql = `SELECT label, location, time, complete, current
+               FROM shipment_timeline_events
+               WHERE shipment_id = ?
+               ORDER BY sort_order ASC`;
+  const rows = executor ? await executor.queryAll(sql, [shipmentId]) : await queryAll(sql, [shipmentId]);
+  return mapTimelineRows(rows);
+}
+
+async function formatShipmentRow(row, executor = null) {
   if (!row) return null;
+  const timeline = await getTimelineForShipment(row.id, executor);
   return {
     id: row.id,
     userId: row.user_id,
@@ -40,47 +42,87 @@ function formatShipmentRow(row) {
     service: row.service,
     date: row.date,
     eta: row.eta,
-    progress: row.progress,
-    packages: row.packages,
+    progress: Number(row.progress),
+    packages: Number(row.packages),
     weight: row.weight,
-    price: row.price,
+    price: Number(row.price),
     driver: row.driver || undefined,
     notes: row.notes || '',
-    timeline: getTimelineForShipment(row.id),
+    timeline,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
 }
 
-function findAllByUser(userId, { q = '', status = '' } = {}) {
-  const rows = getDb()
-    .prepare('SELECT * FROM shipments WHERE user_id = ? ORDER BY created_at DESC')
-    .all(userId);
+async function findAllByUser(userId, { q = '', status = '' } = {}) {
+  const rows = await queryAll(
+    'SELECT * FROM shipments WHERE user_id = ? ORDER BY created_at DESC',
+    [userId]
+  );
 
   const search = q.trim().toLowerCase();
   const statusFilter = status.trim();
 
-  return rows
-    .filter((row) => {
-      if (statusFilter && statusFilter !== 'All' && row.status !== statusFilter) {
-        return false;
-      }
-      if (!search) return true;
-      return `${row.reference} ${row.recipient} ${row.city} ${row.status} ${row.service}`
-        .toLowerCase()
-        .includes(search);
-    })
-    .map(formatShipmentRow);
+  const filtered = rows.filter((row) => {
+    if (statusFilter && statusFilter !== 'All' && row.status !== statusFilter) {
+      return false;
+    }
+    if (!search) return true;
+    return `${row.reference} ${row.recipient} ${row.city} ${row.status} ${row.service}`
+      .toLowerCase()
+      .includes(search);
+  });
+
+  if (filtered.length === 0) return [];
+
+  // Fetch all timeline events for user's shipments in one query to avoid N+1 roundtrips to Turso
+  const allEvents = await queryAll(
+    `SELECT e.shipment_id, e.label, e.location, e.time, e.complete, e.current
+     FROM shipment_timeline_events e
+     INNER JOIN shipments s ON s.id = e.shipment_id
+     WHERE s.user_id = ?
+     ORDER BY e.sort_order ASC`,
+    [userId]
+  );
+
+  const timelineByShipment = new Map();
+  for (const ev of allEvents) {
+    if (!timelineByShipment.has(ev.shipment_id)) {
+      timelineByShipment.set(ev.shipment_id, []);
+    }
+    timelineByShipment.get(ev.shipment_id).push(ev);
+  }
+
+  return filtered.map((row) => ({
+    id: row.id,
+    userId: row.user_id,
+    reference: row.reference,
+    recipient: row.recipient,
+    recipientEmail: row.recipient_email,
+    address: row.address,
+    city: row.city,
+    status: row.status,
+    service: row.service,
+    date: row.date,
+    eta: row.eta,
+    progress: Number(row.progress),
+    packages: Number(row.packages),
+    weight: row.weight,
+    price: Number(row.price),
+    driver: row.driver || undefined,
+    notes: row.notes || '',
+    timeline: mapTimelineRows(timelineByShipment.get(row.id) || []),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }));
 }
 
-function findByIdAndUser(id, userId) {
-  const row = getDb()
-    .prepare('SELECT * FROM shipments WHERE id = ? AND user_id = ?')
-    .get(id, userId);
+async function findByIdAndUser(id, userId) {
+  const row = await queryOne('SELECT * FROM shipments WHERE id = ? AND user_id = ?', [id, userId]);
   return formatShipmentRow(row);
 }
 
-function createBooking(user, payload) {
+async function createBooking(user, payload) {
   const now = new Date();
   const isoNow = now.toISOString();
   const displayDate = now.toLocaleDateString('en-US', {
@@ -111,32 +153,33 @@ function createBooking(user, payload) {
     year: 'numeric',
   });
 
-  return withTransaction((tx) => {
-    tx.prepare(
+  return withTransaction(async (tx) => {
+    await tx.execute(
       `INSERT INTO shipments (
         id, user_id, reference, recipient, recipient_email, address, city, status, service,
         date, eta, progress, packages, weight, price, driver, notes, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      shipmentId,
-      user.id,
-      reference,
-      payload.recipient.trim(),
-      (payload.recipientEmail || '').trim(),
-      payload.address.trim(),
-      payload.city.trim(),
-      'Booked',
-      payload.service,
-      displayDate,
-      pricing.eta,
-      18,
-      payload.packages,
-      payload.weight.trim(),
-      price,
-      null,
-      (payload.notes || '').trim(),
-      isoNow,
-      isoNow
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        shipmentId,
+        user.id,
+        reference,
+        payload.recipient.trim(),
+        (payload.recipientEmail || '').trim(),
+        payload.address.trim(),
+        payload.city.trim(),
+        'Booked',
+        payload.service,
+        displayDate,
+        pricing.eta,
+        18,
+        payload.packages,
+        payload.weight.trim(),
+        price,
+        null,
+        (payload.notes || '').trim(),
+        isoNow,
+        isoNow,
+      ]
     );
 
     const timelineEvents = [
@@ -163,66 +206,72 @@ function createBooking(user, payload) {
       },
     ];
 
-    const insertEv = tx.prepare(
-      `INSERT INTO shipment_timeline_events (
-        id, shipment_id, label, location, time, complete, current, sort_order
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    );
+    for (let idx = 0; idx < timelineEvents.length; idx += 1) {
+      const ev = timelineEvents[idx];
+      await tx.execute(
+        `INSERT INTO shipment_timeline_events (
+          id, shipment_id, label, location, time, complete, current, sort_order
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [randomUUID(), shipmentId, ev.label, ev.location, ev.time, ev.complete, ev.current, idx]
+      );
+    }
 
-    timelineEvents.forEach((ev, idx) => {
-      insertEv.run(randomUUID(), shipmentId, ev.label, ev.location, ev.time, ev.complete, ev.current, idx);
-    });
-
-    // Generate corresponding billing invoice automatically
-    tx.prepare(
+    await tx.execute(
       `INSERT INTO invoices (
         id, user_id, number, issue_date, due_date, amount, status, order_reference, paid_at, payment_method, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, 'Due', ?, NULL, NULL, ?)`
-    ).run(invoiceId, user.id, invoiceNumber, displayDate, dueDateStr, price, reference, isoNow);
-
-    // Notify user
-    tx.prepare(
-      `INSERT INTO notifications (id, user_id, title, message, type, is_read, created_at)
-       VALUES (?, ?, ?, ?, 'delivery', 0, ?)`
-    ).run(
-      randomUUID(),
-      user.id,
-      `Shipment ${reference} Booked`,
-      `${payload.service} delivery to ${payload.recipient.trim()} (${payload.city.trim()}) confirmed. Invoice ${invoiceNumber} issued ($${price.toFixed(2)}).`,
-      isoNow
+      ) VALUES (?, ?, ?, ?, ?, ?, 'Due', ?, NULL, NULL, ?)`,
+      [invoiceId, user.id, invoiceNumber, displayDate, dueDateStr, price, reference, isoNow]
     );
 
-    return formatShipmentRow(tx.prepare('SELECT * FROM shipments WHERE id = ?').get(shipmentId));
+    await tx.execute(
+      `INSERT INTO notifications (id, user_id, title, message, type, is_read, created_at)
+       VALUES (?, ?, ?, ?, 'delivery', 0, ?)`,
+      [
+        randomUUID(),
+        user.id,
+        `Shipment ${reference} Booked`,
+        `${payload.service} delivery to ${payload.recipient.trim()} (${payload.city.trim()}) confirmed. Invoice ${invoiceNumber} issued ($${price.toFixed(2)}).`,
+        isoNow,
+      ]
+    );
+
+    const createdRow = await tx.queryOne('SELECT * FROM shipments WHERE id = ?', [shipmentId]);
+    return formatShipmentRow(createdRow, tx);
   });
 }
 
-function updateByIdAndUser(id, userId, updates) {
-  const existing = getDb()
-    .prepare('SELECT * FROM shipments WHERE id = ? AND user_id = ?')
-    .get(id, userId);
+async function updateByIdAndUser(id, userId, updates) {
+  const existing = await queryOne('SELECT * FROM shipments WHERE id = ? AND user_id = ?', [
+    id,
+    userId,
+  ]);
   if (!existing) return null;
 
   const now = new Date().toISOString();
   const nextNotes = updates.notes !== undefined ? updates.notes.trim() : existing.notes;
   const nextStatus = updates.status !== undefined ? updates.status : existing.status;
 
-  withTransaction((tx) => {
-    tx.prepare('UPDATE shipments SET notes = ?, status = ?, updated_at = ? WHERE id = ?').run(
+  await withTransaction(async (tx) => {
+    await tx.execute('UPDATE shipments SET notes = ?, status = ?, updated_at = ? WHERE id = ?', [
       nextNotes,
       nextStatus,
       now,
-      id
-    );
+      id,
+    ]);
 
     if (updates.status === 'Cancelled' && existing.status !== 'Cancelled') {
-      tx.prepare('UPDATE shipment_timeline_events SET current = 0 WHERE shipment_id = ?').run(id);
-      const maxOrder = tx
-        .prepare('SELECT COALESCE(MAX(sort_order), 0) AS max_order FROM shipment_timeline_events WHERE shipment_id = ?')
-        .get(id);
-      tx.prepare(
+      await tx.execute('UPDATE shipment_timeline_events SET current = 0 WHERE shipment_id = ?', [
+        id,
+      ]);
+      const maxRow = await tx.queryOne(
+        'SELECT COALESCE(MAX(sort_order), 0) AS max_order FROM shipment_timeline_events WHERE shipment_id = ?',
+        [id]
+      );
+      await tx.execute(
         `INSERT INTO shipment_timeline_events (id, shipment_id, label, location, time, complete, current, sort_order)
-         VALUES (?, ?, 'Shipment cancelled', 'Customer Portal', 'Just now', 1, 1, ?)`
-      ).run(randomUUID(), id, (maxOrder?.max_order || 0) + 1);
+         VALUES (?, ?, 'Shipment cancelled', 'Customer Portal', 'Just now', 1, 1, ?)`,
+        [randomUUID(), id, Number(maxRow?.max_order || 0) + 1]
+      );
     }
   });
 

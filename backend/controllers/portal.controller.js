@@ -1,4 +1,4 @@
-const { checkDatabaseHealth } = require('../config/database');
+const { checkDatabaseHealth, getDatabaseMode } = require('../config/database');
 const ShipmentModel = require('../models/Shipment.model');
 const InvoiceModel = require('../models/Invoice.model');
 const TicketModel = require('../models/Ticket.model');
@@ -17,7 +17,7 @@ const WEEKLY_ACTIVITY = [
 ];
 
 async function getHealth(req, res) {
-  const ok = checkDatabaseHealth();
+  const ok = await checkDatabaseHealth();
   if (!ok) {
     throw new AppError('Database unavailable', 503, 'DATABASE_UNAVAILABLE');
   }
@@ -25,7 +25,7 @@ async function getHealth(req, res) {
     message: 'CAA Logistics API is healthy',
     data: {
       status: 'ok',
-      database: 'sqlite',
+      database: getDatabaseMode(),
       timestamp: new Date().toISOString(),
     },
   });
@@ -33,10 +33,12 @@ async function getHealth(req, res) {
 
 async function getPortal(req, res) {
   const userId = req.user.id;
-  const shipments = ShipmentModel.findAllByUser(userId);
-  const invoices = InvoiceModel.findAllByUser(userId);
-  const tickets = TicketModel.findAllByUser(userId);
-  const notifications = NotificationModel.findAllByUser(userId);
+  const [shipments, invoices, tickets, notifications] = await Promise.all([
+    ShipmentModel.findAllByUser(userId),
+    InvoiceModel.findAllByUser(userId),
+    TicketModel.findAllByUser(userId),
+    NotificationModel.findAllByUser(userId),
+  ]);
 
   const deliveredCount = shipments.filter((s) => s.status === 'Delivered').length;
   const activity = WEEKLY_ACTIVITY.map((entry, idx) =>

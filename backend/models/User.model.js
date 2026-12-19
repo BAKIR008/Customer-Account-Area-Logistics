@@ -1,5 +1,5 @@
 const { randomUUID } = require('node:crypto');
-const { getDb, withTransaction } = require('../config/database');
+const { execute, queryOne, withTransaction } = require('../config/database');
 
 function computeInitials(name = '') {
   const parts = String(name).trim().split(/\s+/).filter(Boolean);
@@ -29,65 +29,72 @@ function formatUserRow(row) {
   };
 }
 
-function findById(id) {
-  const row = getDb().prepare('SELECT * FROM users WHERE id = ?').get(id);
+async function findById(id) {
+  const row = await queryOne('SELECT * FROM users WHERE id = ?', [id]);
   return formatUserRow(row);
 }
 
-function findAuthRecordByEmail(email) {
-  return getDb()
-    .prepare('SELECT * FROM users WHERE lower(email) = lower(?)')
-    .get(String(email).trim());
+async function findAuthRecordByEmail(email) {
+  return queryOne('SELECT * FROM users WHERE lower(email) = lower(?)', [String(email).trim()]);
 }
 
-function findAuthRecordById(id) {
-  return getDb().prepare('SELECT * FROM users WHERE id = ?').get(id);
+async function findAuthRecordById(id) {
+  return queryOne('SELECT * FROM users WHERE id = ?', [id]);
 }
 
-function create({ name, email, passwordHash, company = 'Customer Account', phone = '', address = '' }) {
+async function create({
+  name,
+  email,
+  passwordHash,
+  company = 'Customer Account',
+  phone = '',
+  address = '',
+}) {
   const now = new Date().toISOString();
   const id = `usr_${randomUUID().slice(0, 8)}`;
   const initials = computeInitials(name);
   const normalizedEmail = String(email).trim().toLowerCase();
 
-  return withTransaction((tx) => {
-    tx.prepare(
+  return withTransaction(async (tx) => {
+    await tx.execute(
       `INSERT INTO users (
         id, name, email, password_hash, phone, company, role, address, initials,
         notify_delivery_updates, notify_invoice_alerts, notify_service_news, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, 0, ?, ?)`
-    ).run(
-      id,
-      name.trim(),
-      normalizedEmail,
-      passwordHash,
-      phone.trim(),
-      company.trim(),
-      'Customer',
-      address.trim(),
-      initials,
-      now,
-      now
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, 0, ?, ?)`,
+      [
+        id,
+        name.trim(),
+        normalizedEmail,
+        passwordHash,
+        phone.trim(),
+        company.trim(),
+        'Customer',
+        address.trim(),
+        initials,
+        now,
+        now,
+      ]
     );
 
-    // Seed a welcome notification for newly registered accounts
-    tx.prepare(
+    await tx.execute(
       `INSERT INTO notifications (id, user_id, title, message, type, is_read, created_at)
-       VALUES (?, ?, ?, ?, 'system', 0, ?)`
-    ).run(
-      randomUUID(),
-      id,
-      'Welcome to CAA Logistics Portal',
-      'Your customer portal account is active. You can book shipments, track deliveries, and manage invoices anytime.',
-      now
+       VALUES (?, ?, ?, ?, 'system', 0, ?)`,
+      [
+        randomUUID(),
+        id,
+        'Welcome to CAA Logistics Portal',
+        'Your customer portal account is active. You can book shipments, track deliveries, and manage invoices anytime.',
+        now,
+      ]
     );
 
-    return formatUserRow(tx.prepare('SELECT * FROM users WHERE id = ?').get(id));
+    const created = await tx.queryOne('SELECT * FROM users WHERE id = ?', [id]);
+    return formatUserRow(created);
   });
 }
 
-function updateProfile(userId, updates) {
-  const existing = getDb().prepare('SELECT * FROM users WHERE id = ?').get(userId);
+async function updateProfile(userId, updates) {
+  const existing = await queryOne('SELECT * FROM users WHERE id = ?', [userId]);
   if (!existing) return null;
 
   const nextName = updates.name !== undefined ? updates.name.trim() : existing.name;
@@ -109,14 +116,12 @@ function updateProfile(userId, updates) {
     notif.serviceNews !== undefined ? (notif.serviceNews ? 1 : 0) : existing.notify_service_news;
   const now = new Date().toISOString();
 
-  getDb()
-    .prepare(
-      `UPDATE users SET
-        name = ?, phone = ?, company = ?, role = ?, address = ?, initials = ?,
-        notify_delivery_updates = ?, notify_invoice_alerts = ?, notify_service_news = ?, updated_at = ?
-       WHERE id = ?`
-    )
-    .run(
+  await execute(
+    `UPDATE users SET
+      name = ?, phone = ?, company = ?, role = ?, address = ?, initials = ?,
+      notify_delivery_updates = ?, notify_invoice_alerts = ?, notify_service_news = ?, updated_at = ?
+     WHERE id = ?`,
+    [
       nextName,
       nextPhone,
       nextCompany,
@@ -127,17 +132,20 @@ function updateProfile(userId, updates) {
       notifyInvoice,
       notifyNews,
       now,
-      userId
-    );
+      userId,
+    ]
+  );
 
   return findById(userId);
 }
 
-function updatePassword(userId, passwordHash) {
+async function updatePassword(userId, passwordHash) {
   const now = new Date().toISOString();
-  getDb()
-    .prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?')
-    .run(passwordHash, now, userId);
+  await execute('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?', [
+    passwordHash,
+    now,
+    userId,
+  ]);
 }
 
 module.exports = {

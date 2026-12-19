@@ -1,4 +1,4 @@
-const { getDb } = require('../config/database');
+const { execute, queryAll, queryOne } = require('../config/database');
 
 function formatNotificationRow(row) {
   return {
@@ -11,25 +11,28 @@ function formatNotificationRow(row) {
   };
 }
 
-function findAllByUser(userId) {
-  const rows = getDb()
-    .prepare('SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 30')
-    .all(userId);
+async function findAllByUser(userId) {
+  const rows = await queryAll(
+    'SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 30',
+    [userId]
+  );
   return rows.map(formatNotificationRow);
 }
 
-function markAsRead(id, userId) {
-  const existing = getDb()
-    .prepare('SELECT * FROM notifications WHERE id = ? AND user_id = ?')
-    .get(id, userId);
+async function markAsRead(id, userId) {
+  const existing = await queryOne('SELECT * FROM notifications WHERE id = ? AND user_id = ?', [
+    id,
+    userId,
+  ]);
   if (!existing) return null;
 
-  getDb().prepare('UPDATE notifications SET is_read = 1 WHERE id = ?').run(id);
-  return formatNotificationRow(getDb().prepare('SELECT * FROM notifications WHERE id = ?').get(id));
+  await execute('UPDATE notifications SET is_read = 1 WHERE id = ?', [id]);
+  const updated = await queryOne('SELECT * FROM notifications WHERE id = ?', [id]);
+  return formatNotificationRow(updated);
 }
 
-function markAllAsRead(userId) {
-  getDb().prepare('UPDATE notifications SET is_read = 1 WHERE user_id = ?').run(userId);
+async function markAllAsRead(userId) {
+  await execute('UPDATE notifications SET is_read = 1 WHERE user_id = ?', [userId]);
   return findAllByUser(userId);
 }
 

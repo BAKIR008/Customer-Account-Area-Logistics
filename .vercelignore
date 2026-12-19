@@ -1,0 +1,17 @@
+.env
+.env.*
+backend/.env
+backend/.env.*
+backend/node_modules
+backend/database/*.db
+backend/database/*.db-*
+backend/database/*.tmp
+backend/database/backups
+frontend/.env
+frontend/.env.*
+frontend/node_modules
+frontend/dist
+e2e/playwright-report
+e2e/test-results
+test-results
+playwright-report

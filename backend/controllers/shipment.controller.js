@@ -3,7 +3,7 @@ const { sendSuccess } = require('../utils/apiResponse');
 const AppError = require('../utils/AppError');
 
 async function list(req, res) {
-  const shipments = ShipmentModel.findAllByUser(req.user.id, {
+  const shipments = await ShipmentModel.findAllByUser(req.user.id, {
     q: req.query.q || '',
     status: req.query.status || '',
   });
@@ -14,7 +14,7 @@ async function list(req, res) {
 }
 
 async function getById(req, res) {
-  const shipment = ShipmentModel.findByIdAndUser(req.params.id, req.user.id);
+  const shipment = await ShipmentModel.findByIdAndUser(req.params.id, req.user.id);
   if (!shipment) {
     throw new AppError('Shipment not found', 404, 'SHIPMENT_NOT_FOUND');
   }
@@ -25,7 +25,7 @@ async function getById(req, res) {
 }
 
 async function create(req, res) {
-  const shipment = ShipmentModel.createBooking(req.user, req.body);
+  const shipment = await ShipmentModel.createBooking(req.user, req.body);
   return sendSuccess(res, {
     statusCode: 201,
     message: `Shipment ${shipment.reference} booked successfully`,
@@ -34,7 +34,7 @@ async function create(req, res) {
 }
 
 async function update(req, res) {
-  const existing = ShipmentModel.findByIdAndUser(req.params.id, req.user.id);
+  const existing = await ShipmentModel.findByIdAndUser(req.params.id, req.user.id);
   if (!existing) {
     throw new AppError('Shipment not found', 404, 'SHIPMENT_NOT_FOUND');
   }
@@ -47,7 +47,7 @@ async function update(req, res) {
     );
   }
 
-  const shipment = ShipmentModel.updateByIdAndUser(req.params.id, req.user.id, req.body);
+  const shipment = await ShipmentModel.updateByIdAndUser(req.params.id, req.user.id, req.body);
   return sendSuccess(res, {
     message: 'Shipment updated',
     data: { shipment },
